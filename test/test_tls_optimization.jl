@@ -81,7 +81,51 @@ end
     @test !captured.error
     res = captured.value
     @test res.message == "Reached maximum number of iterations"
+    @test res.iter == 50
     @test res.f_calls > 0
     @test all(lb .≤ res.optimized_parameters .≤ ub)
+
+end
+
+
+@testset "iteration count ($name)" for (name, optimizer) in [
+    ("NLopt", NLopt.LN_NELDERMEAD()),
+    ("Optim", NelderMead())
+]
+
+    # `result.iter` must be the last iteration seen by the `info_hook`, no
+    # matter how the optimization ends. The guess is iteration 0.
+    info_hook(_, iter) = (iter,)
+    optimize_tls(; kwargs...) = optimize(
+        tls_problem(; optimizer, info_hook, kwargs...);
+        method = ParameterizedQuantumControl
+    )
+
+    # ... by reaching `iter_stop`
+    res = optimize_tls(; iter_stop = 5)
+    @test res.message == "Reached maximum number of iterations"
+    @test res.iter == 5
+    @test res.records == [(i,) for i = 0:5]
+    @test contains(repr(MIME("text/plain"), res), "Number of iterations: 5\n")
+
+    # ... by reaching `iter_stop` in a continued optimization
+    res = optimize_tls(; iter_stop = 8, continue_from = res)
+    @test res.message == "Reached maximum number of iterations"
+    @test res.iter == 8
+    @test res.records[7:end] == [(i,) for i = 5:8]
+
+    # ... with `check_convergence`
+    res = optimize_tls(; iter_stop = 500, check_convergence)
+    @test res.message == "J_T < 10⁻³"
+    @test (res.iter,) == res.records[end]
+
+    # ... with an exception
+    function failing_hook(_, iter)
+        (iter == 3) && error("failure in iteration 3")
+        return (iter,)
+    end
+    res = optimize_tls(; iter_stop = 500, info_hook = failing_hook)
+    @test contains(res.message, "Exception")
+    @test res.iter == 3
 
 end
